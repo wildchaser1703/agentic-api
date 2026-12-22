@@ -622,19 +622,21 @@ the retry hints. Executor errors keep going through `handler/common.rs`.
 `handler/http/agent_sessions` implements the conversation-only Agents Sessions transport.
 `ExecutionContext.agent_sessions` is the mode owner. It schedules independently owned
 root-turn tasks with an owned `AgentRequestContext` containing the session, turn, and
-agent identity. After conversion, `rehydrate` dispatches an internal `session_id` to
-`rehydrate_agent_history`, which loads items through the agent mode. The existing Responses,
-Conversations, and WebSocket continuation paths retain their handlers.
-`RequestContext` remains unchanged for Responses and Conversations.
-Both modes use the same request preparation, `engine::execute_prepared`, tool registry,
-and `ResponseAccumulator`. `AgentRequestContext` retains the validated `AgentsRequestPayload`
-and converts it to `RequestPayload` only when entering shared execution;
-the existing `to_upstream_request` remains the single model-facing lowering boundary.
+agent identity. Each round converts the validated `AgentsRequestPayload` to a
+`RequestPayload` and binds any history access to the admitted session. Both the
+session ID and the access grant are internal and skipped during serialization.
+`ExecuteRequest::run_agent_session` uses the shared preparation path.
+`rehydrate_with_continuation` loads the session checkpoint through
+`AgentSessionHandler::rehydrate` and applies the same input checks as Conversations.
+`run_blocking` drives the shared tool registry, accumulator and relay.
+`to_upstream_request` remains the single model-facing lowering boundary.
 The shared `persist.rs` dispatches the session turn to its mode handler and `AgentStore`,
 constructed and injected like `ResponseStore` and `ConversationStore`; an inference round's response ID
 never becomes its storage address. The shared stream relay presents normalized events
 with session and turn identifiers. There is no separate session SSE parser or output assembler.
-Client tool results enter the same input lowering path.
+The gateway stores a history function call next to its function call output before
+the scheduler checks which calls still require client action. A client function
+in the same turn continues to wait for its own output.
 
 Migration `0015_agent_sessions.sql` adds typed session and turn records and durable pending
 input/idempotency records. Canonical `items` rows carry `session_id`, `turn_id`, and `agent_id`;
@@ -653,6 +655,8 @@ input and session history while retaining the resource tombstone needed for idem
 deletion and the provider's deleted-resource error.
 
 [History stores](docs/api/agent-sessions.md#history-stores) group sessions by tenant.
+Migration `0016_agent_history_stores.sql` adds stores and memberships. The session
+settings and membership rows change in the same transaction.
 Composite foreign keys enforce ownership. Deleting a store cascades to memberships
 only. The shared tool registry binds history operations to the admitted session.
 Each read checks live membership and resolves published messages from canonical

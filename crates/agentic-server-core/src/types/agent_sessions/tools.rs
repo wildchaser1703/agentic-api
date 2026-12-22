@@ -19,7 +19,15 @@ pub enum AgentTool {
     WebSearch(AgentWebSearch),
     Mcp(AgentMcp),
     ToolSearch,
-    History { store_id: Option<String> },
+    History(AgentHistory),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentHistory {
+    /// Attach an existing store in this project. Omit to create a store when the session is saved.
+    pub store_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -147,7 +155,7 @@ impl AgentTool {
     }
 
     pub(crate) fn validate_all(tools: &[Self]) -> Result<(), SessionRequestError> {
-        let history = tools.iter().any(|tool| matches!(tool, Self::History { .. }));
+        let history = tools.iter().any(|tool| matches!(tool, Self::History(_)));
         for (index, tool) in tools.iter().enumerate() {
             tool.validate(index)?;
             if history
@@ -184,7 +192,7 @@ impl AgentTool {
     /// History expands into several functions once per request, even when stores overlap.
     fn single_declaration(&self) -> Option<ResponsesTool> {
         Some(match self {
-            Self::History { .. } => return None,
+            Self::History(_) => return None,
             Self::Function(function) => ResponsesTool::Function(function.clone()),
             Self::ToolSearch => ResponsesTool::ToolSearch(ToolSearchToolParam {
                 execution: ToolSearchExecution::Server,

@@ -9,8 +9,9 @@ use std::sync::Arc;
 impl ToolRegistry {
     pub(crate) fn attach_history<E: GatewayExecutor<ExecutionParams = HistoryOperation>>(
         &mut self,
-        executor: Arc<E>,
+        executor: E,
     ) -> Result<(), ToolError> {
+        let executor = Arc::new(executor);
         for operation in HistoryOperation::ALL {
             let entry = self
                 .entries

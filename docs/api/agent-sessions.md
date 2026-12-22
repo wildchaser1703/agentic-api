@@ -152,6 +152,22 @@ Follow `next` while `has_more` is true, even if `data` is empty. A page of delet
 sessions, for example, can precede another page of live sessions. Use each cursor
 on the same collection that returned it. Session item lists still use `after`.
 
+For example, this loop prints each enrolled session ID. It requires `jq`,
+`GATEWAY_API_KEY` and the `STORE_ID` returned by the gateway.
+
+```bash
+url="http://localhost:8000/v1/agents/history_stores/$STORE_ID/sessions"
+args=(--data-urlencode "limit=20")
+while true; do
+  batch=$(curl -fsSG "$url" -H "Authorization: Bearer $GATEWAY_API_KEY" \
+    "${args[@]}") || break
+  jq -r '.data[].id' <<< "$batch"
+  jq -e '.has_more' <<< "$batch" >/dev/null || break
+  cursor=$(jq -er '.next' <<< "$batch") || break
+  args=(--data-urlencode "limit=20" --data-urlencode "page=$cursor")
+done
+```
+
 ### Share a fact between sessions
 
 Create the first session with this body at `POST /v1/agents/sessions`.
@@ -176,11 +192,20 @@ Create another session with the same model and that store ID.
 }
 ```
 
-The gateway handles these calls in the shared Responses tool loop. A search hit
-contains a snippet and a `ref` with the original public `session_id` and `item_id`.
-Compare the reference with the source session's `/items` response. The tool can
-restrict search or listing to one session and read a message by its exact reference.
-A caller cannot choose another tenant or add stores through function arguments.
+The gateway executes the following functions through the shared Responses tool
+loop. Each call and its output have the same `call_id`. Only client-executed
+functions require a reply from your application.
+
+| Function | Arguments | Result |
+| --- | --- | --- |
+| `history.search` | Nonblank `query`, optional `session_id` and `limit` | `hits` with a text snippet and a public `ref` for each match |
+| `history.list` | Optional `session_id` and `limit` | Message references and snippets without a text filter |
+| `history.read` | `session_id` and `item_id` from one `ref` | The original session `item` and its `ref` |
+
+Compare the reference with the source session's `/items` response. Search and
+listing can include the current session. Function arguments cannot select a tenant
+or grant access to another store. A missing store or one owned by another tenant
+returns HTTP 404 on the management routes and when attaching it to a session.
 
 ### Storage, deletion and parity limits
 
@@ -199,9 +224,12 @@ membership before returning data.
 
 The [OpenAI history guide](https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history)
 describes the store lifecycle and public references. The gateway currently resolves
-inline `agent.tools` on creation and replaces memberships when that field is updated.
-The schema allows multiple memberships. Exact attachment rules, validation errors,
-operation names and arguments, indexing delay, ranking, and deleted-member page
+inline `agent.tools` on creation. An update that omits `agent.tools` preserves
+memberships. Sending a new tool list replaces them, and an empty list detaches
+the session from every store. If an attachment fails, the previous settings and
+memberships remain in effect. The schema allows multiple memberships.
+Exact attachment rules, validation errors, tool arguments and outputs,
+indexing delay, ranking, and deleted-member page
 behavior still need paired recordings. Saved-agent defaults and multi-agent Sessions
 depend on support in the underlying Sessions API.
 

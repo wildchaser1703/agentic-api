@@ -23,7 +23,7 @@ impl HistoryAccess {
         let stores: BTreeSet<_> = tools
             .iter()
             .filter_map(|tool| match tool {
-                AgentTool::History { store_id: Some(id) } => Some(id.clone()),
+                AgentTool::History(history) => history.store_id.clone(),
                 _ => None,
             })
             .collect();

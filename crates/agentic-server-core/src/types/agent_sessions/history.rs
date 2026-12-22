@@ -30,7 +30,7 @@ pub struct HistoryStore {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct HistoryStoreParams {
     #[serde(default)]
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, max_length = 1048576))]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, max_length = 1_048_576))]
     pub name: RequestField<String>,
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<ConversationMetadata>))]
@@ -160,8 +160,8 @@ impl Enrollment {
     pub(crate) fn resolve(tools: &mut [AgentTool]) -> Self {
         let mut enrollment = Self::default();
         for tool in tools {
-            if let AgentTool::History { store_id } = tool {
-                let id = store_id.get_or_insert_with(|| {
+            if let AgentTool::History(history) = tool {
+                let id = history.store_id.get_or_insert_with(|| {
                     let store = HistoryStoreParams::default().into_store();
                     let id = store.id.clone();
                     enrollment.created.push(store);
@@ -223,15 +223,12 @@ mod tests {
 
     #[test]
     fn history_enrollment_materializes_missing_ids_once_and_reuses_existing_stores() {
-        let mut tools = [
-            AgentTool::History { store_id: None },
-            AgentTool::History {
-                store_id: Some("histstore_existing".into()),
-            },
-            AgentTool::History {
-                store_id: Some("histstore_existing".into()),
-            },
-        ];
+        let mut tools: Vec<AgentTool> = serde_json::from_value(json!([
+            {"type":"history"},
+            {"type":"history","store_id":"histstore_existing"},
+            {"type":"history","store_id":"histstore_existing"}
+        ]))
+        .unwrap();
         let first = Enrollment::resolve(&mut tools);
         assert_eq!(first.created.len(), 1);
         assert!(first.created[0].id.starts_with("histstore_"));

@@ -23,10 +23,10 @@ impl AgentSessionHandler {
         registry: &mut ToolRegistry,
         access: &Arc<HistoryAccess>,
     ) -> Result<(), ToolError> {
-        registry.attach_history(Arc::new(HistoryHandler {
+        registry.attach_history(HistoryHandler {
             sessions: self.clone(),
             access: Arc::clone(access),
-        }))
+        })
     }
 }
 
