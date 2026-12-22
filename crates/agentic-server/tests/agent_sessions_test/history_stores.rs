@@ -230,25 +230,7 @@ async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
     let path = format!("{url}{PATH}/{reader}");
     wait_idle(&client, &path).await;
     let items = read_json(client.get(format!("{path}/items?order=asc"))).await;
-    let data = items["data"].as_array().unwrap();
-    assert_eq!(data.len(), 6, "{items}");
-    for (index, name) in [(1, "history.search"), (3, "history.read")] {
-        let call = &data[index];
-        let output = &data[index + 1];
-        assert_eq!(call["name"], name);
-        assert_eq!(call["type"], "function_call");
-        assert_eq!(output["type"], "function_call_output");
-        assert_eq!(call["call_id"], output["call_id"]);
-        assert!(events.iter().any(|event| event["item"] == *call));
-        assert!(events.iter().any(|event| event["item"] == *output));
-        let result: Value = serde_json::from_str(output["output"][0]["text"].as_str().unwrap()).unwrap();
-        if index == 1 {
-            assert_eq!(result["hits"][0]["ref"], reference);
-        } else {
-            assert_eq!(result["ref"], reference);
-            assert_eq!(result["item"], before["data"][0]);
-        }
-    }
+    assert_streamed_history(&items, &events, &reference, &before["data"][0]);
     client
         .post(format!("{path}/events"))
         .json(&input("Repeat it."))
@@ -278,6 +260,28 @@ async fn hosted_history_stream_and_continuation_keep_original_public_ids() {
     assert_history_retention(&client, &url, store, source_id, reader, &before).await;
     exec.agent_sessions.shutdown().await;
     server.abort();
+}
+
+fn assert_streamed_history(items: &Value, events: &[Value], reference: &Value, original: &Value) {
+    let data = items["data"].as_array().unwrap();
+    assert_eq!(data.len(), 6, "{items}");
+    for (index, name) in [(1, "history.search"), (3, "history.read")] {
+        let call = &data[index];
+        let output = &data[index + 1];
+        assert_eq!(call["name"], name);
+        assert_eq!(call["type"], "function_call");
+        assert_eq!(output["type"], "function_call_output");
+        assert_eq!(call["call_id"], output["call_id"]);
+        assert!(events.iter().any(|event| event["item"] == *call));
+        assert!(events.iter().any(|event| event["item"] == *output));
+        let result: Value = serde_json::from_str(output["output"][0]["text"].as_str().unwrap()).unwrap();
+        if index == 1 {
+            assert_eq!(result["hits"][0]["ref"], *reference);
+        } else {
+            assert_eq!(result["ref"], *reference);
+            assert_eq!(result["item"], *original);
+        }
+    }
 }
 
 async fn assert_history_retention(

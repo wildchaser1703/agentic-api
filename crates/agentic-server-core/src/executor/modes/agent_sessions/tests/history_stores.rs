@@ -15,14 +15,7 @@ async fn postgres_history_store_contract() {
     history_store_contract(create_pool_with_schema(Some(&url)).await.unwrap()).await;
 }
 
-async fn history_store_contract(pool: Arc<DbPool>) {
-    let handler = AgentSessionHandler::new(AgentStore::new(pool));
-    let store = handler
-        .create_store("owner", HistoryStoreParams::default())
-        .await
-        .unwrap();
-    let id = store.id.as_str();
-    let page = HistoryPageRequest::parse(std::iter::empty(), id).unwrap();
+async fn assert_store_is_private(handler: &AgentSessionHandler, id: &str, page: &HistoryPageRequest) {
     assert!(handler.retrieve_store("other", id).await.is_err());
     assert!(
         handler
@@ -31,7 +24,18 @@ async fn history_store_contract(pool: Arc<DbPool>) {
             .is_err()
     );
     assert!(handler.delete_store("other", id.to_owned()).await.is_err());
-    assert!(handler.list_members("other", id, &page).await.is_err());
+    assert!(handler.list_members("other", id, page).await.is_err());
+}
+
+async fn history_store_contract(pool: Arc<DbPool>) {
+    let handler = AgentSessionHandler::new(AgentStore::new(pool));
+    let store = handler
+        .create_store("owner", HistoryStoreParams::default())
+        .await
+        .unwrap();
+    let id = store.id.as_str();
+    let page = HistoryPageRequest::parse(std::iter::empty(), id).unwrap();
+    assert_store_is_private(&handler, id, &page).await;
     let (source, turn) = waiting_session(&handler).await;
     let (reader, _) = waiting_session(&handler).await;
     let attach = || serde_json::from_value(json!({"agent":{"tools":[{"type":"history","store_id":id}]}})).unwrap();
@@ -113,14 +117,6 @@ async fn history_store_contract(pool: Arc<DbPool>) {
     handler.delete_store("owner", store.id).await.unwrap();
     handler.delete_store("other", foreign.id).await.unwrap();
     assert!(handler.retrieve("owner", &reader.id).await.is_ok());
-    handler
-        .store
-        .discard("owner", &reader.id, &Enrollment::default())
-        .await
-        .unwrap();
-    handler
-        .store
-        .discard("owner", &source.id, &Enrollment::default())
-        .await
-        .unwrap();
+    discard_session(&handler, &reader).await;
+    discard_session(&handler, &source).await;
 }
