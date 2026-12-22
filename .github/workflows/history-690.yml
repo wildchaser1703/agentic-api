@@ -1,0 +1,100 @@
+name: History store verification
+on:
+  push:
+    branches: [verify/history-stores-690]
+permissions:
+  contents: read
+concurrency:
+  group: history-690
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+  RUST_TEST_THREADS: '4'
+jobs:
+  sessions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+        env:
+          POSTGRES_DB: agentic_api_test
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agentic_api_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          cache-bin: false
+          cache-on-failure: true
+      - name: SQLite and history contracts
+        id: core
+        run: cargo test -q --locked -p agentic-server-core --features openapi --lib history
+      - name: PostgreSQL Sessions, history, schema, migrations and tenant isolation
+        if: ${{ !cancelled() }}
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/agentic_api_test?sslmode=disable
+        run: |
+          cargo test -q --locked -p agentic-server-core --features openapi --lib executor::modes::agent_sessions::tests:: -- --include-ignored --test-threads=1
+          cargo test -q --locked -p agentic-server-core --features openapi --lib storage::schema::tests:: -- --ignored --test-threads=1
+          cargo test -q --locked -p agentic-server-core --features openapi --lib storage::postgres_storage_integration -- --ignored --test-threads=1
+          cargo test -q --locked -p agentic-server-core --features openapi --test postgres_tenant_isolation_test -- --ignored --test-threads=1
+          cargo test -q --locked -p agentic-server-core --features openapi --test storage_contract_test
+      - name: Session HTTP, streaming and OpenAPI
+        if: ${{ !cancelled() }}
+        run: cargo test -q --locked -p agentic-server --features openapi --test agent_sessions_test --test openapi_test
+      - name: All workspace tests
+        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
+        run: cargo test -q --locked --workspace --no-fail-fast
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: 1.98.1
+          components: clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          cache-bin: false
+          cache-on-failure: true
+      - run: cargo clippy -q --locked --workspace --all-targets --features openapi -- -D warnings
+      - run: cargo check -q --locked -p agentic-server --no-default-features
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: 1.98.1
+          components: rustfmt
+      - run: python -m pip install -q 'pre-commit>=4.4' httpx click fastapi uvicorn pyyaml pytest -r docs/requirements.txt
+      - run: pre-commit run --all-files --show-diff-on-failure
+        env:
+          RUST_FILE_SIZE_BASE: bf38b43b210ea1a221112b49f38ecbc31ebd9bd8
+      - if: ${{ !cancelled() }}
+        run: python -m pytest -q crates/agentic-server-core/tests/cassettes/test_record_agent_sessions.py
+      - if: ${{ !cancelled() }}
+        run: mkdocs build --strict
