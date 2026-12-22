@@ -43,6 +43,11 @@ async fn history_store_http_contract() {
         client.get(format!("{path}/sessions?page={cursor}")),
         client.post(&path).json(&json!({"metadata":{"x":1}})),
         client.post(&path).json(&json!({"unknown":true})),
+        // A misspelled store_id must not silently create a new store.
+        client.post(format!("{url}{PATH}")).json(&json!({
+            "agent":{"model":"test-model","tools":[{"type":"history","store_ids":[id]}]},
+            "input":"Find my booking."
+        })),
     ] {
         assert_eq!(request.send().await.unwrap().status(), StatusCode::BAD_REQUEST);
     }
@@ -81,6 +86,79 @@ fn history_shares_the_responses_tool_declarations_but_keeps_access_private() {
     body["agent"]["tools"][1]["name"] = json!("history.read");
     let duplicate: AgentsRequestPayload = serde_json::from_value(body).unwrap();
     assert!(duplicate.validate().is_err());
+}
+
+#[tokio::test]
+async fn history_web_and_mcp_finish_in_the_turn_while_only_the_client_function_waits() {
+    let mcp = common::spawn_forecast_mcp().await;
+    let (search, search_task) = support::search_server(support::Search::Answers).await;
+    let model = MockServer::start_deque(vec![
+        named_function_response("fc_list", "call_list", "history.list", "{}"),
+        named_function_response("fc_search", "call_search", "web_search", r#"{"query":"Paris"}"#),
+        named_function_response("fc_mcp", "call_mcp", "mcp__stub__forecast", r#"{"city":"Paris"}"#),
+        function_response(),
+        answer("Sunny", "weather"),
+    ])
+    .await;
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = test_config(model.url());
+    config.db_url = Some(format!("sqlite://{}", directory.path().join("sessions.db").display()));
+    config.tools.web_search = agentic_core::config::WebSearchProviderConfig::new(Some("test".into()), Some(search));
+    let mut state = test_state(&config).await;
+    state.exec_ctx = Arc::new(ExecutionContext::from_config(&config).await.unwrap());
+    let exec = Arc::clone(&state.exec_ctx);
+    let (url, server) = spawn_gateway(state).await;
+    let client = client();
+    let session = read_json(client.post(format!("{url}{PATH}")).json(&json!({
+        "agent": {"model": "test-model", "tools": [
+            {"type": "history"},
+            {"type": "web_search"},
+            {"type": "mcp", "server_label":"stub", "transport":{"type":"http","server_url":mcp}},
+            {"type": "function", "name": "get_weather", "description": "Get the weather.",
+             "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}
+        ]},
+        "input": "Check my history and the weather in Paris."
+    })))
+    .await;
+    let id = session["id"].as_str().unwrap();
+    let path = format!("{url}{PATH}/{id}");
+    let waiting = wait_action(&client, &path).await;
+    let actions = waiting["required_actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{waiting}");
+    let action = &actions[0];
+    assert_eq!(action["name"], "get_weather");
+    let response = client
+        .post(format!("{path}/events"))
+        .json(&json!({"events": [{
+            "type": "agent.session.input.tool_result", "turn_id": action["turn_id"],
+            "call_id": action["call_id"], "success": true, "output": "Sunny"
+        }]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    wait_idle(&client, &path).await;
+    let items = read_json(client.get(format!("{path}/items?order=asc"))).await;
+    let data = items["data"].as_array().unwrap();
+    assert_eq!(data.len(), 8, "{items}");
+    assert_eq!(data[3]["type"], "web_search_call");
+    assert_eq!(data[3]["status"], "completed");
+    assert_eq!(data[4]["type"], "mcp_call");
+    assert_eq!(data[4]["status"], "completed");
+    assert!(data[4]["output"].to_string().contains("forecast result"));
+    for (i, name) in [(1, "history.list"), (5, "get_weather")] {
+        assert_eq!(data[i]["name"], name);
+        assert_eq!(data[i + 1]["type"], "function_call_output");
+        assert_eq!(data[i + 1]["call_id"], data[i]["call_id"]);
+    }
+    assert!(data.iter().all(|item| item["turn_id"] == action["turn_id"]));
+    assert_stored_session_items(directory.path(), id, data).await;
+    let requests = model.request_bodies().await;
+    assert_eq!(requests.len(), 5);
+    assert!(requests[2]["input"].to_string().contains("private search result"));
+    exec.agent_sessions.shutdown().await;
+    server.abort();
+    search_task.abort();
 }
 
 #[tokio::test]

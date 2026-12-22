@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: history-690
-  cancel-in-progress: true
+  cancel-in-progress: false
 env:
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
@@ -41,20 +41,29 @@ jobs:
           cache-on-failure: true
       - name: SQLite and history contracts
         id: core
-        run: cargo test -q --locked -p agentic-server-core --features openapi --lib history
+        run: cargo test --locked -p agentic-server-core --features openapi --lib history
       - name: PostgreSQL Sessions, history, schema, migrations and tenant isolation
         if: ${{ !cancelled() }}
         env:
           TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/agentic_api_test?sslmode=disable
         run: |
-          cargo test -q --locked -p agentic-server-core --features openapi --lib executor::modes::agent_sessions::tests:: -- --include-ignored --test-threads=1
-          cargo test -q --locked -p agentic-server-core --features openapi --lib storage::schema::tests:: -- --ignored --test-threads=1
-          cargo test -q --locked -p agentic-server-core --features openapi --lib storage::postgres_storage_integration -- --ignored --test-threads=1
-          cargo test -q --locked -p agentic-server-core --features openapi --test postgres_tenant_isolation_test -- --ignored --test-threads=1
-          cargo test -q --locked -p agentic-server-core --features openapi --test storage_contract_test
-      - name: Session HTTP, streaming and OpenAPI
+          cargo test --locked -p agentic-server-core --features openapi --lib executor::modes::agent_sessions::tests:: -- --include-ignored --test-threads=1
+          cargo test --locked -p agentic-server-core --features openapi --lib storage::schema::tests:: -- --ignored --test-threads=1
+          cargo test --locked -p agentic-server-core --features openapi --lib storage::postgres_storage_integration -- --ignored --test-threads=1
+          cargo test --locked -p agentic-server-core --features openapi --test postgres_tenant_isolation_test -- --ignored --test-threads=1
+          cargo test --locked -p agentic-server-core --features openapi --test storage_contract_test
+      - name: Session HTTP, streaming, OIDC and OpenAPI
         if: ${{ !cancelled() }}
-        run: cargo test -q --locked -p agentic-server --features openapi --test agent_sessions_test --test openapi_test
+        run: cargo test --locked -p agentic-server --features openapi --no-fail-fast --test agent_sessions_test --test openapi_test --test oidc_auth_test
+      - name: PostgreSQL Messages, file search and PDF ingestion
+        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/agentic_api_test?sslmode=disable
+        run: |
+          cargo test --locked -p agentic-server-core --features openapi --test messages_thread_storage_test
+          cargo test --locked -p agentic-server --features openapi --test messages_threads_test --test messages_threads_cassette_test
+          cargo test --locked -p agentic-server-core --features openapi --test file_search_service postgres_file_search -- --ignored --test-threads=1
+          cargo test --locked -p agentic-server-core --features openapi,file-search-pdf --test file_search_service pdf
       - name: All workspace tests
         if: ${{ !cancelled() && steps.core.outcome == 'success' }}
         run: cargo test -q --locked --workspace --no-fail-fast
@@ -74,7 +83,8 @@ jobs:
           cache-bin: false
           cache-on-failure: true
       - run: cargo clippy -q --locked --workspace --all-targets --features openapi -- -D warnings
-      - run: cargo check -q --locked -p agentic-server --no-default-features
+      - if: ${{ !cancelled() }}
+        run: cargo check -q --locked -p agentic-server --no-default-features
   docs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
