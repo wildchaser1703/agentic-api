@@ -652,11 +652,12 @@ turn, and request keys remain available for idempotent retries. Deletion removes
 input and session history while retaining the resource tombstone needed for idempotent
 deletion and the provider's deleted-resource error.
 
-Memory and history stores are future independent resources. History-store membership must
-not own the session or its items: deleting a history store leaves source sessions intact.
-Memory notes have their own identity, path, content, and optimistic revision. The
-[extension plan](docs/api/agent-sessions.md#memory-and-history-extension-plan) records the
-documented contracts and proposed additive schema for the next PR.
+[History stores](docs/api/agent-sessions.md#history-stores) group sessions by tenant.
+Composite foreign keys enforce ownership. Deleting a store cascades to memberships
+only. The shared tool registry binds history operations to the admitted session.
+Each read checks live membership and resolves published messages from canonical
+`items` by public session and item ID. No second transcript or search index is
+required. Memory notes remain a separate resource with their own path and revision.
 
 Execution and live delivery are process-local. Task ownership is independent of HTTP
 connections, bounded by an execution semaphore, and joined on shutdown. Each subscriber has
