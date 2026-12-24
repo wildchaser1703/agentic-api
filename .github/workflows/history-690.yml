@@ -103,7 +103,7 @@ jobs:
       - run: python -m pip install -q 'pre-commit>=4.4' httpx click fastapi uvicorn pyyaml pytest -r docs/requirements.txt
       - run: pre-commit run --all-files --show-diff-on-failure
         env:
-          RUST_FILE_SIZE_BASE: bf38b43b210ea1a221112b49f38ecbc31ebd9bd8
+          RUST_FILE_SIZE_BASE: 8d40937754cd106d2b2ecf3ca8d7a7c79dc62947
       - if: ${{ !cancelled() }}
         run: python -m pytest -q crates/agentic-server-core/tests/cassettes/test_record_agent_sessions.py
       - if: ${{ !cancelled() }}
